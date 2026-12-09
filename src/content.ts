@@ -12,6 +12,7 @@ import {
   post,
   send,
   toggledRate,
+  watchedLabel,
 } from './messages';
 import { createPanel } from './panel';
 import {
@@ -103,14 +104,6 @@ function sendNotInterested(id: string, watched = false): Promise<NiResult> {
   });
 }
 
-// Watched labels when Not interested went but the reason didn't, by where it stopped.
-const REASON_FAILED: Record<Exclude<ReasonOutcome, 'sent'>, string> = {
-  unread: 'Reply unread',
-  missing: 'No reason offered',
-  unsent: 'Reason not sent',
-  refused: 'Reason refused',
-};
-
 /** The tile's Watched button: Not interested plus "I've already watched", no drawer. */
 async function markWatched(id: string, button: HTMLButtonElement, label: HTMLElement) {
   button.disabled = true;
@@ -125,19 +118,11 @@ async function markWatched(id: string, button: HTMLButtonElement, label: HTMLEle
     button.disabled = false;
     return;
   }
-  const { sent, status, reason } = await sendNotInterested(id, true);
-  const ok = status !== null && status >= 200 && status < 300;
-  if (!sent) label.textContent = 'Reload page';
-  else if (reason === 'sent') label.textContent = 'Done';
-  else if (reason) label.textContent = REASON_FAILED[reason];
-  else if (ok) label.textContent = 'No reason sent';
-  else if (status === null) label.textContent = 'Unknown';
-  else {
-    label.textContent = `Error ${status}`;
-    button.disabled = false;
-  }
+  const { text, retry } = watchedLabel(await sendNotInterested(id, true));
+  label.textContent = text;
   // A refused request stays for another try; anything else is final.
-  if (button.disabled) setTimeout(() => hideTile(id), HIDE_DELAY_MS);
+  if (retry) button.disabled = false;
+  else setTimeout(() => hideTile(id), HIDE_DELAY_MS);
 }
 
 /** Saves the rejection first, then has YouTube's own menu command sent. */

@@ -242,6 +242,34 @@ export type TileMeta = VideoMeta & { ni: boolean };
  */
 export type ReasonOutcome = 'sent' | 'unread' | 'missing' | 'unsent' | 'refused';
 
+// Watched labels when Not interested went but the reason didn't, by where it stopped.
+const REASON_FAILED: Record<Exclude<ReasonOutcome, 'sent'>, string> = {
+  unread: 'Reply unread',
+  missing: 'No reason offered',
+  unsent: 'Reason not sent',
+  refused: 'Reason refused',
+};
+
+/**
+ * The Watched button's label for a Not interested outcome. `retry`: YouTube refused Not
+ * interested itself, so the button stays for another try and the tile stays.
+ */
+export function watchedLabel(result: {
+  sent: boolean;
+  status: number | null;
+  reason?: ReasonOutcome;
+}): { text: string; retry: boolean } {
+  const { sent, status, reason } = result;
+  if (!sent) return { text: 'Reload page', retry: false };
+  // Checked before the reason: a refused Not interested makes the reason's outcome moot.
+  if (status !== null && (status < 200 || status >= 300)) {
+    return { text: `Error ${status}`, retry: true };
+  }
+  if (reason === 'sent') return { text: 'Done', retry: false };
+  if (reason) return { text: REASON_FAILED[reason], retry: false };
+  return { text: status === null ? 'Unknown' : 'No reason sent', retry: false };
+}
+
 export type PageMessage =
   | { type: 'cfg'; nonce: string; cfg: InnertubeConfig | null }
   | { type: 'nav'; pageType: string; video: VideoMeta | null }
