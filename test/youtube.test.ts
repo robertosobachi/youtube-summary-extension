@@ -10,12 +10,19 @@ import {
   isHomeResponse,
   navResponse,
   notInterestedCommand,
+  requestBodyText,
   sentFeedbackTokens,
   transcriptParams,
   transcriptText,
   watchVideoId,
   watchedReasonToken,
 } from '../src/youtube';
+
+/** Gzips text as YouTube does its InnerTube request bodies. */
+async function gzip(text: string): Promise<Uint8Array<ArrayBuffer>> {
+  const stream = new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
 
 type Field = { field: number; value: number | Uint8Array };
 
@@ -210,6 +217,36 @@ describe('sentFeedbackTokens', () => {
   it('reads the tokens of a feedback request body', () => {
     expect(sentFeedbackTokens({ context: {}, feedbackTokens: ['a', 1, 'b'] })).toEqual(['a', 'b']);
     expect(sentFeedbackTokens({ context: {} })).toEqual([]);
+  });
+
+  it('reads the tokens of a gzipped feedback request body', async () => {
+    const body = await gzip(JSON.stringify({ context: {}, feedbackTokens: ['ni-fakeVideo01'] }));
+    const text = await requestBodyText(body);
+    expect(sentFeedbackTokens(JSON.parse(text ?? ''))).toEqual(['ni-fakeVideo01']);
+  });
+});
+
+describe('requestBodyText', () => {
+  const json = '{"feedbackTokens":["a"]}';
+
+  it('returns a string body as it is', async () => {
+    expect(await requestBodyText(json)).toBe(json);
+  });
+
+  it('decodes a plain byte body', async () => {
+    expect(await requestBodyText(new TextEncoder().encode(json))).toBe(json);
+  });
+
+  it('gunzips a gzipped byte body', async () => {
+    const body = await gzip(json);
+    expect(await requestBodyText(body)).toBe(json);
+    expect(await requestBodyText(new Blob([body]))).toBe(json);
+  });
+
+  it('leaves a stream body unread', async () => {
+    const stream = new Blob([json]).stream();
+    expect(await requestBodyText(stream)).toBeNull();
+    expect(stream.locked).toBe(false);
   });
 });
 

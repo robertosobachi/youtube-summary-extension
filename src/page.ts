@@ -25,6 +25,7 @@ import {
   removeCollections,
   removeOldVideos,
   removePromos,
+  requestBodyText,
   sentFeedbackTokens,
   watchVideo,
   watchedReasonToken,
@@ -131,12 +132,18 @@ function trapInitialData(): void {
   }
 }
 
-/** The feedback tokens a request sends. The Request is cloned now, before sending uses it up. */
-function sentTokens(input: RequestInfo | URL, init?: RequestInit): Promise<string[]> {
-  const body = input instanceof Request ? input.clone().text() : Promise.resolve(init?.body);
-  return body.then((text) =>
-    typeof text === 'string' ? sentFeedbackTokens(JSON.parse(text)) : [],
-  );
+/**
+ * The feedback tokens a request sends, gzipped body or not. The Request is cloned now, before
+ * sending uses it up.
+ */
+async function sentTokens(input: RequestInfo | URL, init?: RequestInit): Promise<string[]> {
+  const body = input instanceof Request ? input.clone().arrayBuffer() : init?.body;
+  try {
+    const text = await requestBodyText(await body);
+    return text === null ? [] : sentFeedbackTokens(JSON.parse(text));
+  } catch {
+    return [];
+  }
 }
 
 /** A browse response with Home filtered, or the original if nothing was removed. */

@@ -294,6 +294,19 @@ export function commandFeedbackToken(command: unknown): string | undefined {
   return typeof token === 'string' ? token : undefined;
 }
 
+/**
+ * A request body as text, gunzipped if YouTube compressed it. Null for a stream, which
+ * reading would use up before YouTube sends it.
+ */
+export async function requestBodyText(body: BodyInit | null | undefined): Promise<string | null> {
+  if (typeof body === 'string') return body;
+  if (body == null || body instanceof ReadableStream) return null;
+  const bytes = new Uint8Array(await new Response(body).arrayBuffer());
+  if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return new TextDecoder().decode(bytes);
+  const unzipped = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Response(unzipped).text();
+}
+
 /** The tokens in a /youtubei/v1/feedback request body. */
 export function sentFeedbackTokens(body: unknown): string[] {
   const tokens = at(body, ['feedbackTokens']);
