@@ -194,6 +194,7 @@ function showSummary(id: string, entry: Summary, fromTile: boolean, note?: strin
   const actions: PanelAction[] = [
     copyAction('Copy for chat', chatText(id, entry)),
     copyAction('Copy link', watchUrl(id)),
+    { label: 'Open in new tab', run: () => window.open(watchUrl(id), '_blank', 'noopener') },
   ];
   if (fromTile && known.get(id)?.ni) {
     actions.push({ label: 'Not interested', run: (button) => notInterested(id, entry, button) });
