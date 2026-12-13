@@ -1,9 +1,9 @@
 // MAIN world, document_start. Reads YouTube's own page data and passes the public parts to
 // content.ts with postMessage. Never sees the API key or storage. Its only writes are
 // removing videos older than the age cut-off, YouTube featured promos and collections such as
-// Mixes from Home responses before YouTube renders them, YouTube's own Not interested command and, for Watched, the
-// "I've already watched" reason YouTube offers after it, both dispatched through YouTube's
-// own router, and the watch page speed button's rate, set through YouTube's player.
+// Mixes from Home responses before YouTube renders them, YouTube's own Not interested command
+// and, for Watched and Don't like, the reason YouTube offers after it, both dispatched through
+// YouTube's own router, and the watch page speed button's rate, set through YouTube's player.
 import {
   AGE_KEY,
   COLLECTIONS_KEY,
@@ -22,16 +22,16 @@ import {
   homeTiles,
   isHomeResponse,
   navResponse,
+  reasonToken,
   removeCollections,
   removeOldVideos,
   removePromos,
   requestBodyText,
   sentFeedbackTokens,
   watchVideo,
-  watchedReasonToken,
 } from './youtube';
 import type { ContentMessage, ReasonOutcome } from './messages';
-import type { InnertubeConfig } from './youtube';
+import type { InnertubeConfig, NiReason } from './youtube';
 
 const NI_TIMEOUT_MS = 5000;
 
@@ -40,7 +40,7 @@ type Ytcfg = { get(key: string): unknown };
 // Not interested commands by video id. They stay in this world: content.ts only learns
 // that one exists.
 const commands = new Map<string, unknown>();
-// Watched waits for the Not interested response, keyed by the token its request sends.
+// A reason button waits for the Not interested response, keyed by the token its request sends.
 const feedbackWaiters = new Map<string, (data: unknown) => void>();
 
 function innertubeConfig(): InnertubeConfig | null {
@@ -168,7 +168,7 @@ async function filteredBrowse(res: Response): Promise<Response> {
 
 /**
  * Continuations and SPA navigation: filter /youtubei/v1/browse responses and read their
- * tiles. While Watched waits, also hand it the response to its Not interested request.
+ * tiles. While a reason button waits, also hand it the response to its Not interested request.
  */
 function tapFetch(): void {
   const original = window.fetch;
@@ -252,10 +252,10 @@ const accepted = (status: number | null): boolean =>
   status !== null && status >= 200 && status < 300;
 
 /**
- * Sends the menu's own Not interested command. With `watched`, then sends the "I've already
- * watched" reason from its response, as Tell us why would.
+ * Sends the menu's own Not interested command. With `reason`, then sends that reason from
+ * its response, as Tell us why would.
  */
-async function notInterested(id: string, watched = false): Promise<void> {
+async function notInterested(id: string, reason?: NiReason): Promise<void> {
   const command = commands.get(id);
   const app = document.querySelector(SELECTORS.app);
   if (!command || !app) {
@@ -263,27 +263,27 @@ async function notInterested(id: string, watched = false): Promise<void> {
     return;
   }
   const token = commandFeedbackToken(command);
-  const response = watched && token ? feedbackResponse(token) : null;
+  const response = reason && token ? feedbackResponse(token) : null;
   const status = feedbackStatus();
   dispatch(app, command);
   const niStatus = await status;
-  if (!watched) {
+  if (!reason) {
     post(PAGE_SOURCE, { type: 'ni-result', id, sent: true, status: niStatus });
     return;
   }
   const data = await response;
-  const reasonToken = watchedReasonToken(data);
-  let reason: ReasonOutcome = data === null ? 'unread' : 'missing';
-  if (reasonToken) {
+  const followUp = reasonToken(data, reason);
+  let outcome: ReasonOutcome = data === null ? 'unread' : 'missing';
+  if (followUp) {
     const reasonStatus = feedbackStatus();
     dispatch(app, {
       commandMetadata: { webCommandMetadata: { sendPost: true } },
-      feedbackEndpoint: { feedbackToken: reasonToken },
+      feedbackEndpoint: { feedbackToken: followUp },
     });
     const sentStatus = await reasonStatus;
-    reason = sentStatus === null ? 'unsent' : accepted(sentStatus) ? 'sent' : 'refused';
+    outcome = sentStatus === null ? 'unsent' : accepted(sentStatus) ? 'sent' : 'refused';
   }
-  post(PAGE_SOURCE, { type: 'ni-result', id, sent: true, status: niStatus, reason });
+  post(PAGE_SOURCE, { type: 'ni-result', id, sent: true, status: niStatus, reason: outcome });
 }
 
 type Player = Element & { setPlaybackRate?: (rate: number) => void };
@@ -307,7 +307,7 @@ window.addEventListener('message', (event) => {
   if (msg.type === 'cfg?') {
     post(PAGE_SOURCE, { type: 'cfg', nonce: msg.nonce, cfg: innertubeConfig() });
   } else if (msg.type === 'ni') {
-    notInterested(msg.id, msg.watched);
+    notInterested(msg.id, msg.reason);
   } else if (msg.type === 'speed') {
     setSpeed(msg.rate);
   }

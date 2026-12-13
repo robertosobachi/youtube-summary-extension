@@ -12,7 +12,7 @@ import {
   post,
   send,
   toggledRate,
-  watchedLabel,
+  reasonLabel,
 } from './messages';
 import { createPanel } from './panel';
 import {
@@ -27,12 +27,12 @@ import {
 } from './youtube';
 import type { PageMessage, ReasonOutcome, Summary, TabMessage } from './messages';
 import type { PanelAction } from './panel';
-import type { InnertubeConfig, VideoMeta } from './youtube';
+import type { InnertubeConfig, NiReason, VideoMeta } from './youtube';
 
 const CFG_TIMEOUT_MS = 3000;
 // page.ts gives up after 5 s; this only covers page.ts not answering at all.
 const NI_TIMEOUT_MS = 6000;
-// Long enough to read Watched's result before its tile goes.
+// Long enough to read a reason button's result before its tile goes.
 const HIDE_DELAY_MS = 1500;
 
 type NiResult = { sent: boolean; status: number | null; reason?: ReasonOutcome };
@@ -42,8 +42,8 @@ type Known = VideoMeta & { ni?: boolean };
 const panel = createPanel(cancel);
 // Titles and channels seen in page data, by video id.
 const known = new Map<string, Known>();
-// Videos summarised or marked Watched or Not interested: their feed tiles are hidden, in this
-// browser only.
+// Videos summarised or marked Watched, Don't like or Not interested: their feed tiles are
+// hidden, in this browser only.
 const hidden = new Set<string>();
 const cfgWaiters = new Map<string, (cfg: InnertubeConfig | null) => void>();
 const niWaiters = new Map<string, (result: NiResult) => void>();
@@ -66,7 +66,7 @@ window.addEventListener('message', (event) => {
     scheduleScan();
   } else if (msg.type === 'tiles') {
     msg.tiles.forEach(remember);
-    // Tiles drawn before their data arrived get their Watched button now.
+    // Tiles drawn before their data arrived get their Watched and Don't like buttons now.
     scheduleScan();
   } else if (msg.type === 'ni-result') {
     niWaiters.get(msg.id)?.({ sent: msg.sent, status: msg.status, reason: msg.reason });
@@ -87,25 +87,30 @@ function innertubeConfig(): Promise<InnertubeConfig | null> {
 }
 
 /**
- * Asks page.ts to send the tile's Not interested command, and with `watched` the reason
+ * Asks page.ts to send the tile's Not interested command, and with `reason` that reason
  * after it, and waits for the outcome.
  */
-function sendNotInterested(id: string, watched = false): Promise<NiResult> {
+function sendNotInterested(id: string, reason?: NiReason): Promise<NiResult> {
   return new Promise((resolve) => {
     niWaiters.set(id, resolve);
-    post(CONTENT_SOURCE, { type: 'ni', id, watched });
-    // Watched waits on two requests in page.ts.
+    post(CONTENT_SOURCE, { type: 'ni', id, reason });
+    // A reason waits on two requests in page.ts.
     setTimeout(
       () => {
         if (niWaiters.delete(id)) resolve({ sent: true, status: null });
       },
-      watched ? NI_TIMEOUT_MS * 2 : NI_TIMEOUT_MS,
+      reason ? NI_TIMEOUT_MS * 2 : NI_TIMEOUT_MS,
     );
   });
 }
 
-/** The tile's Watched button: Not interested plus "I've already watched", no drawer. */
-async function markWatched(id: string, button: HTMLButtonElement, label: HTMLElement) {
+/** A tile's Watched or Don't like button: Not interested plus that reason, no drawer. */
+async function markReason(
+  id: string,
+  reason: NiReason,
+  button: HTMLButtonElement,
+  label: HTMLElement,
+) {
   button.disabled = true;
   button.dataset.state = '';
   label.textContent = 'Sending...';
@@ -118,7 +123,7 @@ async function markWatched(id: string, button: HTMLButtonElement, label: HTMLEle
     button.disabled = false;
     return;
   }
-  const { text, retry } = watchedLabel(await sendNotInterested(id, true));
+  const { text, retry } = reasonLabel(await sendNotInterested(id, reason));
   label.textContent = text;
   // A refused request stays for another try; anything else is final.
   if (retry) button.disabled = false;
@@ -494,6 +499,21 @@ function watchedIcon(): SVGSVGElement {
   return svg;
 }
 
+/** A circle with a slash: don't like. Not a thumbs-down, which reads as YouTube's Dislike. */
+function dislikeIcon(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(SVG_NS, 'path');
+  path.setAttribute('d', 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M5.6 5.6l12.8 12.8');
+  path.setAttribute('fill', 'none');
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '2.2');
+  path.setAttribute('stroke-linecap', 'round');
+  svg.append(path);
+  return svg;
+}
+
 /** A speedometer: the speed button. */
 function speedIcon(): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg');
@@ -654,8 +674,12 @@ function placeWatchButton(): void {
 // Tiles are reused across SPA navigations, so each scan re-reads the tile's video id.
 const tileHosts = new WeakMap<Element, HTMLElement>();
 const hostIds = new WeakMap<HTMLElement, string>();
-// Watched buttons hold their result, so a reused tile gets a fresh one for its new video.
-const watchedHosts = new WeakMap<Element, { host: HTMLElement; id: string }>();
+// Reason buttons hold their result, so a reused tile gets fresh ones for its new video.
+const reasonHosts = new WeakMap<Element, { hosts: HTMLElement[]; id: string }>();
+const REASON_BUTTONS: { reason: NiReason; label: string; icon: () => SVGSVGElement }[] = [
+  { reason: 'watched', label: 'Watched', icon: watchedIcon },
+  { reason: 'dislike', label: "Don't like", icon: dislikeIcon },
+];
 
 // Our own attribute, not `hidden`: YouTube's elements set that themselves.
 const HIDDEN_ATTR = 'data-yts-hidden';
@@ -670,10 +694,10 @@ function placeTileButtons(): void {
     // Re-read every scan: a reused tile shows again once it holds another video.
     tile.toggleAttribute(HIDDEN_ATTR, id !== null && hidden.has(id));
     let host = tileHosts.get(tile);
-    const watched = watchedHosts.get(tile);
-    if (watched && watched.id !== id) {
-      watched.host.remove();
-      watchedHosts.delete(tile);
+    const reasons = reasonHosts.get(tile);
+    if (reasons && reasons.id !== id) {
+      for (const reasonHost of reasons.hosts) reasonHost.remove();
+      reasonHosts.delete(tile);
     }
     if (!id) {
       host?.remove();
@@ -696,15 +720,17 @@ function placeTileButtons(): void {
     if (!tile.contains(host)) slot.append(host);
     // Only where page.ts holds a Not interested command for this video.
     if (!known.get(id)?.ni) continue;
-    let watchedHost = watchedHosts.get(tile)?.host;
-    if (!watchedHost) {
-      watchedHost = buttonHost('Watched', (button, label) => markWatched(id, button, label), {
-        overlayRow: 1,
-        icon: watchedIcon,
-      });
-      watchedHosts.set(tile, { host: watchedHost, id });
+    let hosts = reasonHosts.get(tile)?.hosts;
+    if (!hosts) {
+      hosts = REASON_BUTTONS.map(({ reason, label, icon }, i) =>
+        buttonHost(label, (button, text) => markReason(id, reason, button, text), {
+          overlayRow: i + 1,
+          icon,
+        }),
+      );
+      reasonHosts.set(tile, { hosts, id });
     }
-    if (!tile.contains(watchedHost)) slot.append(watchedHost);
+    for (const reasonHost of hosts) if (!tile.contains(reasonHost)) slot.append(reasonHost);
   }
 }
 

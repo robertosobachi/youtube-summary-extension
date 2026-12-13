@@ -9,13 +9,13 @@ import {
   homeTiles,
   isHomeResponse,
   navResponse,
+  reasonToken,
   notInterestedCommand,
   requestBodyText,
   sentFeedbackTokens,
   transcriptParams,
   transcriptText,
   watchVideoId,
-  watchedReasonToken,
 } from '../src/youtube';
 
 /** Gzips text as YouTube does its InnerTube request bodies. */
@@ -250,7 +250,7 @@ describe('requestBodyText', () => {
   });
 });
 
-describe('watchedReasonToken', () => {
+describe('reasonToken', () => {
   /** The fixture, deep-copied, with each reason's label passed through `relabel`. */
   const relabelled = (relabel: (label: string) => string) => {
     const copy = structuredClone(feedbackNi);
@@ -263,19 +263,30 @@ describe('watchedReasonToken', () => {
   };
 
   it('picks the already watched reason, not the first one', () => {
-    expect(watchedReasonToken(feedbackNi)).toBe('reason-1');
+    expect(reasonToken(feedbackNi, 'watched')).toBe('reason-1');
     const reversed = structuredClone(feedbackNi);
     reversed.feedbackResponses[0].followUpDialog.dismissalFollowUpRenderer.reasons.reverse();
-    expect(watchedReasonToken(reversed)).toBe('reason-1');
+    expect(reasonToken(reversed, 'watched')).toBe('reason-1');
+  });
+
+  it("picks the don't like reason, with a straight or curly apostrophe", () => {
+    expect(reasonToken(feedbackNi, 'dislike')).toBe('reason-2');
+    const curly = relabelled((label) => label.replace("'", '\u2019'));
+    expect(reasonToken(curly, 'dislike')).toBe('reason-2');
   });
 
   it('sends no reason when the labels are in another language', () => {
-    expect(watchedReasonToken(relabelled(() => 'Ho già visto questo video'))).toBeUndefined();
+    expect(
+      reasonToken(
+        relabelled(() => 'Ho già visto questo video'),
+        'watched',
+      ),
+    ).toBeUndefined();
   });
 
   it('is undefined for a missing or unexpected response', () => {
-    expect(watchedReasonToken(null)).toBeUndefined();
-    expect(watchedReasonToken({ feedbackResponses: [{ isProcessed: true }] })).toBeUndefined();
+    expect(reasonToken(null, 'watched')).toBeUndefined();
+    expect(reasonToken({ feedbackResponses: [{ isProcessed: true }] }, 'dislike')).toBeUndefined();
   });
 });
 

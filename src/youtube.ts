@@ -79,9 +79,15 @@ const NOT_INTERESTED_ICON = 'HIDE';
 const NOT_INTERESTED_LABEL = 'Not interested';
 // "Don't recommend channel": never ours to send.
 const NEVER_ICON = 'REMOVE';
+
+/** The "Tell us why" reason a tile button sends after Not interested. */
+export type NiReason = 'watched' | 'dislike';
 // Follow-up reasons have no icon, so only the English label matches: in another language
 // no reason is sent rather than the wrong one.
-const WATCHED_REASON = /already watched/i;
+const REASON_LABELS: Record<NiReason, RegExp> = {
+  watched: /already watched/i,
+  dislike: /don['’]t like/i,
+};
 
 export const TRANSCRIPT_PATH = '/youtubei/v1/get_panel?prettyPrint=false';
 const TRANSCRIPT_PANEL = 'PAmodern_transcript_view';
@@ -317,15 +323,15 @@ export function sentFeedbackTokens(body: unknown): string[] {
 const FOLLOW_UP_REASONS = ['followUpDialog', 'dismissalFollowUpRenderer', 'reasons'];
 const REASON = 'dismissalReasonTextRenderer';
 
-/** The "I've already watched this video" reason's token from a Not interested response. */
-export function watchedReasonToken(response: unknown): string | undefined {
+/** The token of the `kind` reason, matched by its label, from a Not interested response. */
+export function reasonToken(response: unknown, kind: NiReason): string | undefined {
   const responses = at(response, ['feedbackResponses']);
   if (!Array.isArray(responses)) return undefined;
   for (const reason of responses.flatMap((r) => at(r, FOLLOW_UP_REASONS) ?? [])) {
     const runs = at(reason, [REASON, 'text', 'runs']);
     const label = Array.isArray(runs) ? runs.map((run) => at(run, ['text'])).join('') : '';
     const token = at(reason, [REASON, 'feedbackToken']);
-    if (WATCHED_REASON.test(label) && typeof token === 'string') return token;
+    if (REASON_LABELS[kind].test(label) && typeof token === 'string') return token;
   }
   return undefined;
 }

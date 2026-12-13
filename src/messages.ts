@@ -1,6 +1,6 @@
 // Messages between extension contexts. The service worker is the only receiver of
 // chrome.runtime messages and the only owner of storage and the API key.
-import type { InnertubeConfig, VideoMeta } from './youtube';
+import type { InnertubeConfig, NiReason, VideoMeta } from './youtube';
 
 export const DEFAULT_LANGS = ['en'];
 
@@ -175,7 +175,7 @@ type Api = {
   };
   'summary/cancel': { req: { id: string }; res: Outcome };
   'rejected/add': { req: VideoMeta; res: Outcome };
-  // Open to content scripts: which videos you marked Watched or Not interested, to hide them.
+  // Open to content scripts: which videos you marked Watched, Don't like or Not interested, to hide them.
   'rejected/ids': { req: object; res: { ids: string[] } };
 };
 
@@ -237,12 +237,12 @@ export const CONTENT_SOURCE = 'yts-content';
 export type TileMeta = VideoMeta & { ni: boolean };
 
 /**
- * How the already-watched reason went. `unread`: the Not interested response never reached
+ * How the tile button's reason went. `unread`: the Not interested response never reached
  * page.ts. `missing`: it did, without the reason. `unsent`: no reason request seen in time.
  */
 export type ReasonOutcome = 'sent' | 'unread' | 'missing' | 'unsent' | 'refused';
 
-// Watched labels when Not interested went but the reason didn't, by where it stopped.
+// Button labels when Not interested went but the reason didn't, by where it stopped.
 const REASON_FAILED: Record<Exclude<ReasonOutcome, 'sent'>, string> = {
   unread: 'Reply unread',
   missing: 'No reason offered',
@@ -251,10 +251,11 @@ const REASON_FAILED: Record<Exclude<ReasonOutcome, 'sent'>, string> = {
 };
 
 /**
- * The Watched button's label for a Not interested outcome. `retry`: YouTube refused Not
- * interested itself, so the button stays for another try and the tile stays.
+ * A reason button's label (Watched, Don't like) for a Not interested outcome. `retry`:
+ * YouTube refused Not interested itself, so the button stays for another try and the tile
+ * stays.
  */
-export function watchedLabel(result: {
+export function reasonLabel(result: {
   sent: boolean;
   status: number | null;
   reason?: ReasonOutcome;
@@ -275,7 +276,7 @@ export type PageMessage =
   | { type: 'nav'; pageType: string; video: VideoMeta | null }
   | { type: 'tiles'; tiles: TileMeta[] }
   // `sent: false`: nothing was dispatched. `status: null`: no feedback request seen in time.
-  // `reason`: Watched only.
+  // `reason`: reason buttons only.
   | {
       type: 'ni-result';
       id: string;
@@ -286,8 +287,8 @@ export type PageMessage =
 
 export type ContentMessage =
   | { type: 'cfg?'; nonce: string }
-  // `watched`: follow Not interested with the "I've already watched" reason.
-  | { type: 'ni'; id: string; watched?: boolean }
+  // `reason`: follow Not interested with that "Tell us why" reason.
+  | { type: 'ni'; id: string; reason?: NiReason }
   // Set through YouTube's player, so its own menu shows the rate.
   | { type: 'speed'; rate: number };
 
